@@ -122,7 +122,7 @@ export function progress(current: number, total: number): string {
 // ─── MIME Type Detection ─────────────────────────────────────────────────────
 
 /** Common MIME type map by file extension. */
-const MIME_TYPES: Record<string, string> = {
+const MIME_TYPES: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   // Images
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -161,7 +161,7 @@ const MIME_TYPES: Record<string, string> = {
   avi: 'video/x-msvideo',
   mp3: 'audio/mpeg',
   wav: 'audio/wav',
-};
+});
 
 /**
  * Detect MIME type from a filename extension.
@@ -169,8 +169,11 @@ const MIME_TYPES: Record<string, string> = {
  * Returns `application/octet-stream` if the extension is unknown.
  */
 export function mimeFromFilename(filename: string): string {
-  const ext = filename.split('.').pop()?.toLowerCase();
-  return MIME_TYPES[ext ?? ''] ?? 'application/octet-stream';
+  const base = filename.slice(Math.max(filename.lastIndexOf('/'), filename.lastIndexOf('\\')) + 1);
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0 || dot === base.length - 1) return 'application/octet-stream';
+  const ext = base.slice(dot + 1).toLowerCase();
+  return Object.hasOwn(MIME_TYPES, ext) ? MIME_TYPES[ext] : 'application/octet-stream';
 }
 
 // ─── Size & Duration Formatting ──────────────────────────────────────────────

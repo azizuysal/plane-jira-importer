@@ -289,6 +289,34 @@ describe('JiraClient', () => {
       expect(result).toHaveLength(2);
       expect(result[0].id).toBe('1');
     });
+
+    it('steps by actual returned comment count when Jira caps page size', async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          response({ comments: [{ id: '1' }, { id: '2' }], total: 5, startAt: 0, maxResults: 2 }),
+        )
+        .mockResolvedValueOnce(
+          response({ comments: [{ id: '3' }, { id: '4' }], total: 5, startAt: 2, maxResults: 2 }),
+        )
+        .mockResolvedValueOnce(
+          response({ comments: [{ id: '5' }], total: 5, startAt: 4, maxResults: 2 }),
+        );
+
+      const result = await client.getComments('PROJ-1');
+      expect(result.map((c) => c.id)).toEqual(['1', '2', '3', '4', '5']);
+      expect(new URL(String(mockFetch.mock.calls[1][0])).searchParams.get('startAt')).toBe('2');
+      expect(new URL(String(mockFetch.mock.calls[2][0])).searchParams.get('startAt')).toBe('4');
+    });
+
+    it('stops when Jira returns an empty comments page before total', async () => {
+      mockFetch.mockResolvedValueOnce(
+        response({ comments: [], total: 5, startAt: 0, maxResults: 100 }),
+      );
+
+      const result = await client.getComments('PROJ-1');
+      expect(result).toEqual([]);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
   });
 
   // ── getAttachments ───────────────────────────────────────────────────
@@ -371,6 +399,16 @@ describe('JiraClient', () => {
       await client.downloadAttachment('https://storage.example.com/file.png?signature=test');
 
       expect(new Headers(mockFetch.mock.calls[0][1]?.headers).has('Authorization')).toBe(false);
+    });
+
+    it('uses a 120s download timeout', async () => {
+      const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
+      mockFetch.mockResolvedValueOnce(new Response('attachment'));
+
+      await client.downloadAttachment('https://test.atlassian.net/large.bin');
+
+      expect(timeoutSpy).toHaveBeenCalledWith(120_000);
+      timeoutSpy.mockRestore();
     });
   });
 });

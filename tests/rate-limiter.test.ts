@@ -79,4 +79,25 @@ describe('RateLimiter', () => {
     expect(mockSleep).toHaveBeenNthCalledWith(1, 550);
     expect(mockSleep).toHaveBeenNthCalledWith(2, 750);
   });
+
+  it('serializes concurrent wait() callers instead of bursting', async () => {
+    const limiter = new RateLimiter(60);
+    const events: string[] = [];
+    mockSleep.mockImplementationOnce(async (ms) => {
+      events.push(`sleep1:${ms}`);
+      currentTime += ms;
+    });
+    mockSleep.mockImplementationOnce(async (ms) => {
+      events.push(`sleep2:${ms}`);
+      currentTime += ms;
+    });
+
+    await Promise.all([
+      limiter.wait().then(() => events.push('done1')),
+      limiter.wait().then(() => events.push('done2')),
+      limiter.wait().then(() => events.push('done3')),
+    ]);
+
+    expect(events).toEqual(['done1', 'sleep1:1050', 'done2', 'sleep2:1050', 'done3']);
+  });
 });

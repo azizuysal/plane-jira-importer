@@ -111,6 +111,28 @@ describe('PlaneClient', () => {
 
       expect(result).toEqual(labels);
     });
+
+    it('paginates states, labels, and members', async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          response({ results: [{ id: 's1', name: 'Todo' }], next_cursor: 's-2', next_page_results: true }),
+        )
+        .mockResolvedValueOnce(response({ results: [{ id: 's2', name: 'Done' }], next_page_results: false }))
+        .mockResolvedValueOnce(
+          response({ results: [{ id: 'l1', name: 'Bug' }], next_cursor: 'l-2', next_page_results: true }),
+        )
+        .mockResolvedValueOnce(response({ results: [{ id: 'l2', name: 'Feat' }], next_page_results: false }))
+        .mockResolvedValueOnce(
+          response({ results: [{ id: 'm1', email: 'a@example.com' }], next_cursor: 'm-2', next_page_results: true }),
+        )
+        .mockResolvedValueOnce(
+          response({ results: [{ id: 'm2', email: 'b@example.com' }], next_page_results: false }),
+        );
+
+      expect(await client.listStates('proj-1')).toHaveLength(2);
+      expect(await client.listLabels('proj-1')).toHaveLength(2);
+      expect(await client.listMembers('proj-1')).toHaveLength(2);
+    });
   });
 
   // ── createLabel ──────────────────────────────────────────────────────
@@ -294,6 +316,41 @@ describe('PlaneClient', () => {
       await expect(client.listStates('proj-1')).rejects.toThrow(
         /Network error.*listing Plane states/,
       );
+    });
+
+    it('handles flat and paginated attachments and rejects repeated cursors', async () => {
+      mockFetch.mockResolvedValueOnce(
+        response([{ id: 'a1', external_source: 'jira-importer', external_id: 'att-1' }]),
+      );
+      expect([...(await client.listAttachmentExternalIds('proj-1', 'wi-1'))]).toEqual(['att-1']);
+
+      mockFetch
+        .mockResolvedValueOnce(
+          response({
+            results: [{ id: 'a1', external_source: 'jira-importer', external_id: 'att-1' }],
+            next_cursor: 'p2',
+            next_page_results: true,
+          }),
+        )
+        .mockResolvedValueOnce(
+          response({
+            results: [{ id: 'a2', external_source: 'jira-importer', external_id: 'att-2' }],
+            next_page_results: false,
+          }),
+        );
+      expect([...(await client.listAttachmentExternalIds('proj-1', 'wi-1'))]).toEqual([
+        'att-1',
+        'att-2',
+      ]);
+
+      mockFetch
+        .mockResolvedValueOnce(
+          response({ results: [{ id: '1' }], next_cursor: 'loop', next_page_results: true }),
+        )
+        .mockResolvedValueOnce(
+          response({ results: [{ id: '2' }], next_cursor: 'loop', next_page_results: true }),
+        );
+      await expect(client.listWorkItems('proj-1')).rejects.toThrow(/repeated cursor "loop"/);
     });
   });
 });

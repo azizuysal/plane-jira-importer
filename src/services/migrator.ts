@@ -25,6 +25,7 @@ import {
   mapPriority,
   buildStatusMap,
   buildUserMap,
+  ensureLabel,
   ensureTypeLabel,
   extractStatuses,
   extractUsers,
@@ -170,10 +171,8 @@ export async function runMigration(options: MigrationOptions): Promise<void> {
     labelCache.set(label.name, label.id);
   }
 
-  // ── Order issues: parents first, then children ─────────────────────────
-  const parents = issues.filter((i) => !i.fields.parent);
-  const children = issues.filter((i) => i.fields.parent);
-  const orderedIssues = [...parents, ...children];
+  // ── Order issues: parents before children (arbitrary depth) ───────────
+  const orderedIssues = orderIssuesByHierarchy(issues);
 
   // In update mode, process all issues; otherwise only new ones
   const toMigrate = shouldUpdate
@@ -223,6 +222,53 @@ export async function runMigration(options: MigrationOptions): Promise<void> {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
+/**
+ * Order issues topologically (parents before children) for hierarchies of
+ * arbitrary depth. External parents, self-parents, and cycle members are
+ * handled gracefully without dropping issues.
+ */
+export function orderIssuesByHierarchy(issues: JiraIssue[]): JiraIssue[] {
+  const byKey = new Map(issues.map((issue) => [issue.key, issue]));
+  const childrenByParent = new Map<string, JiraIssue[]>();
+  const roots: JiraIssue[] = [];
+
+  for (const issue of issues) {
+    const parentKey = issue.fields.parent?.key;
+    if (parentKey && parentKey !== issue.key && byKey.has(parentKey)) {
+      const siblings = childrenByParent.get(parentKey);
+      if (siblings) {
+        siblings.push(issue);
+      } else {
+        childrenByParent.set(parentKey, [issue]);
+      }
+    } else {
+      roots.push(issue);
+    }
+  }
+
+  const ordered: JiraIssue[] = [];
+  const emitted = new Set<string>();
+  const queue: JiraIssue[] = [...roots];
+  for (let i = 0; i < queue.length; i++) {
+    const current = queue[i];
+    if (emitted.has(current.key)) continue;
+    emitted.add(current.key);
+    ordered.push(current);
+    const children = childrenByParent.get(current.key);
+    if (children) {
+      queue.push(...children);
+    }
+  }
+
+  for (const issue of issues) {
+    if (!emitted.has(issue.key)) {
+      ordered.push(issue);
+    }
+  }
+
+  return ordered;
+}
+
 /** Log what the migration will do (counts, update vs create). */
 function logMigrationPlan(
   toMigrate: JiraIssue[],
@@ -239,7 +285,7 @@ function logMigrationPlan(
     log.info(`${toMigrate.length} new issues to migrate (${skippedCount} already done)`);
   }
 
-  if (config.maxAttachmentSizeMb < Infinity) {
+  if (config.maxAttachmentSizeMb > 0 && config.maxAttachmentSizeMb < Infinity) {
     log.dim(`  Attachment size limit: ${config.maxAttachmentSizeMb}MB`);
   }
 }
@@ -416,7 +462,7 @@ async function buildWorkItemPayload(args: BuildPayloadArgs): Promise<CreateWorkI
     assigneeIds.push(userMap[issue.fields.assignee.accountId]);
   }
 
-  const labelIds: string[] = [];
+  const labelIds = new Set<string>();
   if (issue.fields.issuetype?.name) {
     const labelId = await ensureTypeLabel(
       plane,
@@ -424,7 +470,11 @@ async function buildWorkItemPayload(args: BuildPayloadArgs): Promise<CreateWorkI
       issue.fields.issuetype.name,
       labelCache,
     );
-    if (labelId) labelIds.push(labelId);
+    if (labelId) labelIds.add(labelId);
+  }
+  for (const rawLabel of issue.fields.labels ?? []) {
+    const labelId = await ensureLabel(plane, planeProjectId, rawLabel, labelCache);
+    if (labelId) labelIds.add(labelId);
   }
 
   return {
@@ -435,7 +485,7 @@ async function buildWorkItemPayload(args: BuildPayloadArgs): Promise<CreateWorkI
     external_source: 'jira-importer',
     state: stateId,
     assignees: assigneeIds,
-    labels: labelIds.length > 0 ? labelIds : undefined,
+    labels: labelIds.size > 0 ? [...labelIds] : undefined,
     parent: issue.fields.parent?.key ? workItemMap.get(issue.fields.parent.key) : undefined,
     start_date: formatDate(issue.fields.customfield_10015) ?? undefined,
     target_date: formatDate(issue.fields.duedate) ?? undefined,

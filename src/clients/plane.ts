@@ -47,61 +47,30 @@ export class PlaneClient {
 
   /** List all projects in the workspace. */
   async listProjects(): Promise<PlaneProject[]> {
-    const results: PlaneProject[] = [];
-    let cursor: string | undefined;
-
-    for (;;) {
-      const page = await this.apiCall(
-        async () => {
-          const data = await this.request<PlaneApiResponse<PlaneProject>>(
-            `/workspaces/${this.workspaceSlug}/projects/`,
-            { params: cursor ? { cursor } : {} },
-          );
-          return data;
-        },
-        cursor ? `listing projects (cursor ${cursor})` : 'listing projects',
-      );
-
-      if (Array.isArray(page)) {
-        results.push(...page);
-        break;
-      } else if (page.results) {
-        results.push(...page.results);
-        if (page.next_page_results && page.next_cursor) {
-          cursor = page.next_cursor;
-        } else {
-          break;
-        }
-      } else {
-        break;
-      }
-    }
-
-    return results;
+    return this.listPaginated<PlaneProject>(
+      `/workspaces/${this.workspaceSlug}/projects/`,
+      'listing projects',
+    );
   }
 
   // ── States ───────────────────────────────────────────────────────────────
 
   /** List all states for a project. */
   async listStates(projectId: string): Promise<PlaneState[]> {
-    return this.apiCall(async () => {
-      const data = await this.request<PlaneApiResponse<PlaneState>>(
-        `/workspaces/${this.workspaceSlug}/projects/${projectId}/states/`,
-      );
-      return Array.isArray(data) ? data : (data.results ?? []);
-    }, 'listing Plane states');
+    return this.listPaginated<PlaneState>(
+      `/workspaces/${this.workspaceSlug}/projects/${projectId}/states/`,
+      'listing Plane states',
+    );
   }
 
   // ── Labels ───────────────────────────────────────────────────────────────
 
   /** List all labels for a project. */
   async listLabels(projectId: string): Promise<PlaneLabel[]> {
-    return this.apiCall(async () => {
-      const data = await this.request<PlaneApiResponse<PlaneLabel>>(
-        `/workspaces/${this.workspaceSlug}/projects/${projectId}/labels/`,
-      );
-      return Array.isArray(data) ? data : (data.results ?? []);
-    }, 'listing Plane labels');
+    return this.listPaginated<PlaneLabel>(
+      `/workspaces/${this.workspaceSlug}/projects/${projectId}/labels/`,
+      'listing Plane labels',
+    );
   }
 
   /**
@@ -128,7 +97,11 @@ export class PlaneClient {
       // 409 Conflict = label already exists — fetch and return it
       if (err instanceof HttpError && err.status === 409) {
         const existing = await this.listLabels(projectId);
-        return existing.find((l) => l.name === name) ?? null;
+        return (
+          existing.find((l) => l.name === name) ??
+          existing.find((l) => l.name.toLowerCase() === name.toLowerCase()) ??
+          null
+        );
       }
       this.handleError(err, `creating label "${name}"`);
     }
@@ -138,51 +111,22 @@ export class PlaneClient {
 
   /** List project members, or workspace members when no project is supplied. */
   async listMembers(projectId?: string): Promise<PlaneMember[]> {
-    return this.apiCall(async () => {
-      const data = await this.request<PlaneApiResponse<PlaneMember>>(
-        projectId
-          ? `/workspaces/${this.workspaceSlug}/projects/${projectId}/project-members/`
-          : `/workspaces/${this.workspaceSlug}/members/`,
-      );
-      return Array.isArray(data) ? data : (data.results ?? []);
-    }, 'listing Plane members');
+    return this.listPaginated<PlaneMember>(
+      projectId
+        ? `/workspaces/${this.workspaceSlug}/projects/${projectId}/project-members/`
+        : `/workspaces/${this.workspaceSlug}/members/`,
+      'listing Plane members',
+    );
   }
 
   // ── Work Items ───────────────────────────────────────────────────────────
 
   /** List all work items for a project (paginated). */
   async listWorkItems(projectId: string): Promise<PlaneWorkItem[]> {
-    const results: PlaneWorkItem[] = [];
-    let cursor: string | undefined;
-
-    for (;;) {
-      const page = await this.apiCall(
-        async () => {
-          const data = await this.request<PlaneApiResponse<PlaneWorkItem>>(
-            `/workspaces/${this.workspaceSlug}/projects/${projectId}/work-items/`,
-            { params: cursor ? { cursor } : {} },
-          );
-          return data;
-        },
-        cursor ? `listing work items (cursor ${cursor})` : 'listing work items',
-      );
-
-      if (Array.isArray(page)) {
-        results.push(...page);
-        break;
-      } else if (page.results) {
-        results.push(...page.results);
-        if (page.next_page_results && page.next_cursor) {
-          cursor = page.next_cursor;
-        } else {
-          break;
-        }
-      } else {
-        break;
-      }
-    }
-
-    return results;
+    return this.listPaginated<PlaneWorkItem>(
+      `/workspaces/${this.workspaceSlug}/projects/${projectId}/work-items/`,
+      'listing work items',
+    );
   }
 
   /** Delete a work item from a project. */
@@ -213,52 +157,31 @@ export class PlaneClient {
 
   /** List comments on a work item. Returns external_ids of existing comments. */
   async listCommentExternalIds(projectId: string, workItemId: string): Promise<Set<string>> {
+    const items = await this.listPaginated<PlaneComment>(
+      `/workspaces/${this.workspaceSlug}/projects/${projectId}/work-items/${workItemId}/comments/`,
+      `listing comments for ${workItemId}`,
+    );
     const ids = new Set<string>();
-    let cursor: string | undefined;
-
-    for (;;) {
-      const page = await this.apiCall(async () => {
-        const data = await this.request<PlaneApiResponse<PlaneComment>>(
-          `/workspaces/${this.workspaceSlug}/projects/${projectId}/work-items/${workItemId}/comments/`,
-          { params: cursor ? { cursor } : {} },
-        );
-        return data;
-      }, `listing comments for ${workItemId}`);
-
-      const items = Array.isArray(page) ? page : (page.results ?? []);
-      for (const c of items) {
-        if (c.external_id && c.external_source === 'jira-importer') {
-          ids.add(c.external_id);
-        }
-      }
-
-      if (!Array.isArray(page) && page.next_page_results && page.next_cursor) {
-        cursor = page.next_cursor;
-      } else {
-        break;
+    for (const c of items) {
+      if (c.external_id && c.external_source === 'jira-importer') {
+        ids.add(c.external_id);
       }
     }
-
     return ids;
   }
 
   /** List attachment external_ids on a work item. */
   async listAttachmentExternalIds(projectId: string, workItemId: string): Promise<Set<string>> {
+    const items = await this.listPaginated<PlaneAttachment>(
+      `/workspaces/${this.workspaceSlug}/projects/${projectId}/work-items/${workItemId}/attachments/`,
+      `listing attachments for ${workItemId}`,
+    );
     const ids = new Set<string>();
-
-    const items = await this.apiCall(async () => {
-      const data = await this.request<PlaneAttachment[]>(
-        `/workspaces/${this.workspaceSlug}/projects/${projectId}/work-items/${workItemId}/attachments/`,
-      );
-      return data;
-    }, `listing attachments for ${workItemId}`);
-
     for (const a of items) {
       if (a.external_id && a.external_source === 'jira-importer') {
         ids.add(a.external_id);
       }
     }
-
     return ids;
   }
 
@@ -356,6 +279,45 @@ export class PlaneClient {
    * failures with exponential backoff, and formats errors via
    * {@link handleError} when all retries are exhausted.
    */
+  private async listPaginated<T>(path: string, context: string): Promise<T[]> {
+    const results: T[] = [];
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
+
+    for (;;) {
+      const page = await this.apiCall(
+        () =>
+          this.request<PlaneApiResponse<T>>(path, {
+            params: cursor ? { cursor } : {},
+          }),
+        cursor ? `${context} (cursor ${cursor})` : context,
+      );
+
+      if (Array.isArray(page)) {
+        results.push(...page);
+        break;
+      }
+
+      if (page.results) {
+        results.push(...page.results);
+      }
+
+      if (page.next_page_results && page.next_cursor) {
+        if (seenCursors.has(page.next_cursor)) {
+          throw new Error(
+            `Plane pagination error while ${context}: repeated cursor "${page.next_cursor}"`,
+          );
+        }
+        seenCursors.add(page.next_cursor);
+        cursor = page.next_cursor;
+      } else {
+        break;
+      }
+    }
+
+    return results;
+  }
+
   private async apiCall<T>(fn: () => Promise<T>, context: string): Promise<T> {
     try {
       return await withRetry(

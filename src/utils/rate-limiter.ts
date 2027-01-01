@@ -16,6 +16,9 @@ export class RateLimiter implements IRateLimiter {
   /** Timestamp (epoch ms) of the most recent request. */
   private lastRequest: number;
 
+  /** Promise chain that serializes concurrent callers. */
+  private queue: Promise<void> = Promise.resolve();
+
   /**
    * @param requestsPerMinute  Maximum allowed requests per minute.
    *                           Defaults to 60 (Plane's limit).
@@ -30,15 +33,19 @@ export class RateLimiter implements IRateLimiter {
    * Wait until enough time has passed since the last request before
    * allowing the next one to proceed.
    */
-  async wait(): Promise<void> {
-    const now = Date.now();
-    const elapsed = now - this.lastRequest;
+  wait(): Promise<void> {
+    const task = this.queue.then(async () => {
+      const now = Date.now();
+      const elapsed = now - this.lastRequest;
 
-    if (elapsed < this.minInterval) {
-      const delay = this.minInterval - elapsed;
-      await sleep(delay);
-    }
+      if (elapsed < this.minInterval) {
+        const delay = this.minInterval - elapsed;
+        await sleep(delay);
+      }
 
-    this.lastRequest = Date.now();
+      this.lastRequest = Date.now();
+    });
+    this.queue = task.catch(() => {});
+    return task;
   }
 }

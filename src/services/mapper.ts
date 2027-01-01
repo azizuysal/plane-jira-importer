@@ -178,6 +178,42 @@ export async function buildUserMap(
 // ─── Label Management ────────────────────────────────────────────────────────
 
 /**
+ * Ensure a label exists in the Plane project.
+ *
+ * Uses the provided cache to avoid redundant API calls.
+ * Returns the label ID, or `null` if the label name is blank or creation failed.
+ */
+export async function ensureLabel(
+  plane: PlaneClient,
+  projectId: string,
+  labelName: string,
+  labelCache: Map<string, string>,
+): Promise<string | null> {
+  const trimmed = labelName.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const cached = labelCache.get(trimmed);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const label = await plane.createLabel(projectId, trimmed);
+    if (label) {
+      labelCache.set(trimmed, label.id);
+      return label.id;
+    }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    log.warn(`Failed to create label "${trimmed}": ${msg}`);
+  }
+
+  return null;
+}
+
+/**
  * Ensure a "Jira: {type}" label exists in the Plane project.
  *
  * Uses the provided cache to avoid redundant API calls.
@@ -189,25 +225,7 @@ export async function ensureTypeLabel(
   issueType: string,
   labelCache: Map<string, string>,
 ): Promise<string | null> {
-  const labelName = `Jira: ${issueType}`;
-
-  const cached = labelCache.get(labelName);
-  if (cached) {
-    return cached;
-  }
-
-  try {
-    const label = await plane.createLabel(projectId, labelName);
-    if (label) {
-      labelCache.set(labelName, label.id);
-      return label.id;
-    }
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    log.warn(`Failed to create label "${labelName}": ${msg}`);
-  }
-
-  return null;
+  return ensureLabel(plane, projectId, `Jira: ${issueType}`, labelCache);
 }
 
 // ─── Extraction Helpers ──────────────────────────────────────────────────────

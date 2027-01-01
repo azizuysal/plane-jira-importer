@@ -166,10 +166,14 @@ export class JiraClient {
   async downloadAttachment(contentUrl: string): Promise<Buffer> {
     return this.apiCall(async () => {
       const url = new URL(contentUrl);
-      const response = await httpRequest(url, {
-        headers: url.origin === new URL(this.baseUrl).origin ? this.headers : undefined,
-        redirect: 'follow',
-      });
+      const response = await httpRequest(
+        url,
+        {
+          headers: url.origin === new URL(this.baseUrl).origin ? this.headers : undefined,
+          redirect: 'follow',
+        },
+        120_000,
+      );
       return Buffer.from(await response.arrayBuffer());
     }, 'downloading Jira attachment');
   }
@@ -197,8 +201,8 @@ export class JiraClient {
 
       comments.push(...data.comments);
 
-      if (startAt + data.comments.length >= data.total) break;
-      startAt += maxResults;
+      if (data.comments.length === 0 || startAt + data.comments.length >= data.total) break;
+      startAt += data.comments.length;
     }
 
     return comments;

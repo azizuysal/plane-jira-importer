@@ -204,5 +204,15 @@ describe('mimeFromFilename', () => {
 
   it('returns octet-stream for no extension', () => {
     expect(mimeFromFilename('README')).toBe('application/octet-stream');
+    expect(mimeFromFilename('png')).toBe('application/octet-stream');
+    expect(mimeFromFilename('.png')).toBe('application/octet-stream');
+    expect(mimeFromFilename('file.')).toBe('application/octet-stream');
+    expect(mimeFromFilename('dir.png/README')).toBe('application/octet-stream');
+  });
+
+  it('ignores Object.prototype keys', () => {
+    expect(mimeFromFilename('file.constructor')).toBe('application/octet-stream');
+    expect(mimeFromFilename('file.__proto__')).toBe('application/octet-stream');
+    expect(mimeFromFilename('file.toString')).toBe('application/octet-stream');
   });
 });

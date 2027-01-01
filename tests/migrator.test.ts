@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import inquirer from 'inquirer';
 import { JiraClient } from '../src/clients/jira.js';
 import { PlaneClient } from '../src/clients/plane.js';
-import { runMigration, type MigrationOptions } from '../src/services/migrator.js';
+import {
+  orderIssuesByHierarchy,
+  runMigration,
+  type MigrationOptions,
+} from '../src/services/migrator.js';
 import type { JiraIssue } from '../src/types/jira.js';
 import type {
   CreateWorkItemPayload,
@@ -214,5 +218,86 @@ describe('migration with file mappings', () => {
     options.stateMappingFile = { mapping: { Open: 'Other project state' } };
     await expect(runMigration(options)).rejects.toThrow('unknown in this project');
     expect(writes).toEqual([]);
+  });
+
+  it('migrates Jira labels alongside issue-type labels without duplicates', async () => {
+    issues[0].fields.issuetype = { id: 't1', name: 'Bug', subtask: false };
+    issues[0].fields.labels = ['backend', 'backend', '  ', 'Jira: Bug'];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input, init) => {
+        const url = new URL(String(input));
+        if ((init?.method ?? 'GET') === 'POST' && url.pathname.endsWith('/labels/')) {
+          const body = JSON.parse(String(init?.body)) as { name: string };
+          writes.push({ method: 'POST', path: url.pathname, body: body as unknown as CreateWorkItemPayload });
+          return response({ id: `label-${body.name}`, name: body.name });
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    await runMigration(options);
+    const workItemWrite = writes.find((w) => w.path.endsWith('/work-items/'));
+    expect((workItemWrite?.body as CreateWorkItemPayload).labels).toEqual([
+      'label-Jira: Bug',
+      'label-backend',
+    ]);
+  });
+
+  it('migrates reversed 3-level hierarchy in parent-first order', async () => {
+    const baseIssue = issues[0].fields;
+    issues = [
+      { id: '3', key: 'TEST-3', fields: { ...baseIssue, summary: 'Sub-task', parent: { id: '2', key: 'TEST-2' } } },
+      { id: '2', key: 'TEST-2', fields: { ...baseIssue, summary: 'Story', parent: { id: '1', key: 'TEST-1' } } },
+      { id: '1', key: 'TEST-1', fields: { ...baseIssue, summary: 'Epic' } },
+    ];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input, init) => {
+        const url = new URL(String(input));
+        if ((init?.method ?? 'GET') === 'POST' && url.pathname.endsWith('/work-items/')) {
+          const body = JSON.parse(String(init?.body)) as CreateWorkItemPayload;
+          writes.push({ method: 'POST', path: url.pathname, body });
+          return response({ id: `wi-${body.external_id}` });
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    await runMigration(options);
+    const created = writes
+      .filter((w) => w.path.endsWith('/work-items/'))
+      .map((w) => w.body as CreateWorkItemPayload);
+    expect(created.map((item) => [item.external_id, item.parent])).toEqual([
+      ['TEST-1', undefined],
+      ['TEST-2', 'wi-TEST-1'],
+      ['TEST-3', 'wi-TEST-2'],
+    ]);
+  });
+});
+
+describe('orderIssuesByHierarchy', () => {
+  const issue = (key: string, parentKey?: string): JiraIssue => ({
+    id: key,
+    key,
+    fields: {
+      summary: key,
+      parent: parentKey ? { id: parentKey, key: parentKey } : undefined,
+    },
+  });
+
+  it('handles deep reversed chains, external parents, self-parents, and cycles', () => {
+    const ordered = orderIssuesByHierarchy([
+      issue('C', 'B'),
+      issue('B', 'A'),
+      issue('A'),
+      issue('EXT', 'OTHER-1'),
+      issue('SELF', 'SELF'),
+      issue('X', 'Y'),
+      issue('Y', 'X'),
+    ]);
+    expect(ordered.map((i) => i.key)).toEqual(['A', 'EXT', 'SELF', 'B', 'C', 'X', 'Y']);
   });
 });

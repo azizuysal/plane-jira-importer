@@ -4,10 +4,12 @@ import {
   mapPriority,
   buildStatusMap,
   buildUserMap,
+  ensureLabel,
   extractStatuses,
   extractUsers,
   extractIssueTypes,
 } from '../src/services/mapper.js';
+import type { PlaneClient } from '../src/clients/plane.js';
 import type { JiraIssue } from '../src/types/jira.js';
 import { log } from '../src/utils/logger.js';
 
@@ -265,5 +267,25 @@ describe('extractIssueTypes', () => {
 
     const result = extractIssueTypes(issues);
     expect(result).toEqual(['Sub-task', 'Task']);
+  });
+});
+
+describe('ensureLabel', () => {
+  it('reuses cached labels, creates missing ones, skips blanks, and handles failures', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const createLabel = vi
+      .fn<PlaneClient['createLabel']>()
+      .mockResolvedValueOnce({ id: 'l-new', name: 'backend' })
+      .mockRejectedValueOnce(new Error('boom'));
+    const plane = { createLabel } as unknown as PlaneClient;
+    const cache = new Map<string, string>([['existing', 'l-existing']]);
+
+    expect(await ensureLabel(plane, 'p', '   ', cache)).toBeNull();
+    expect(await ensureLabel(plane, 'p', 'existing', cache)).toBe('l-existing');
+    expect(await ensureLabel(plane, 'p', ' backend ', cache)).toBe('l-new');
+    expect(cache.get('backend')).toBe('l-new');
+    expect(await ensureLabel(plane, 'p', 'broken', cache)).toBeNull();
+    expect(createLabel).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('broken'));
   });
 });

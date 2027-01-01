@@ -103,7 +103,7 @@ Node.js 22.22.3 emits an experimental EnvHttpProxyAgent warning with this option
 | `JIRA_RATE_LIMIT` | `30` | Jira API requests per minute |
 | `PLANE_RATE_LIMIT` | `60` | Plane API requests per minute |
 | `MAX_RETRIES` | `3` | Retry attempts for transient API failures |
-| `MAX_ATTACHMENT_SIZE_MB` | `100` | Skip attachments larger than this (MB) |
+| `MAX_ATTACHMENT_SIZE_MB` | `100` | Skip attachments larger than this in MB (`0` = no limit) |
 | `DEBUG` | — | Set to `1` for full error stack traces |
 
 ## Usage
@@ -187,9 +187,10 @@ Plane state names match without regard to case; use an ID for duplicate names. E
 | Assignee | Assignees | Mapped by file or interactively; original attribution retained when unmapped |
 | Reporter | Description | Original Jira name and email when available |
 | Issue type | Label | Created as "Jira: Bug", "Jira: Story", etc. |
+| Labels | Labels | Existing labels reused; missing labels created |
 | Due date | Target date | |
 | Start date | Start date | From `customfield_10015` if available |
-| Parent/sub-task | Parent link | Preserves hierarchy |
+| Parent/sub-task | Parent link | Preserves multi-level hierarchy |
 | Comments | Comments | Includes "Originally by {author} on {date}:" prefix |
 | Attachments | Attachments | Downloaded from Jira, uploaded to Plane storage |
 | Issue key | Reference link | Added to description as a link back to Jira |
@@ -218,7 +219,7 @@ At the end of each run, a summary report shows exactly what succeeded, what fail
   Migration Summary
 ══════════════════════════════════════════════════
   Total issues:           60
-  ✓ Migrated:             57
+  ✓ Created:              57
   ○ Skipped (existing):   3
   
   Comments migrated:      142
@@ -310,13 +311,18 @@ src/
 │   ├── mapper.ts         # Priority/status/user mapping
 │   └── migrator.ts       # Migration orchestrator
 └── utils/
+    ├── http.ts           # Native fetch HTTP client with timeout & error wrapper
     ├── logger.ts         # Coloured console logger
+    ├── mapping-files.ts  # Users and state mapping JSON loaders
     ├── rate-limiter.ts   # Token-bucket rate limiter
     ├── retry.ts          # Exponential backoff retry with jitter
     └── helpers.ts        # CLI args, date/size formatting, etc.
 
 tests/
 ├── helpers.test.ts       # Utility function tests
+├── http.test.ts          # HTTP client tests
+├── mapping-files.test.ts # Mapping file loader tests
+├── migrator.test.ts      # Migration orchestrator tests
 ├── rate-limiter.test.ts  # Rate limiter tests
 ├── retry.test.ts         # Retry utility tests
 ├── mapper.test.ts        # Mapping logic tests
